@@ -1,5 +1,6 @@
 # AI 桌面工作台（Electron + React + TypeScript）
 
+> 仓库：https://github.com/liuyanfu-lk/ai-desktop-workbench ｜ MIT
 > 个人项目 / demo：一个 AI Agent 桌面客户端。
 > 用 **Electron + React + TypeScript + Node.js** 搭壳，通过 **SSE** 订阅任务、阶段、工具调用与流式结果。
 
