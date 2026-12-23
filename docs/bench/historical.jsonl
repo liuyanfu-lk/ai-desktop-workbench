@@ -1,0 +1,7 @@
+{"electron":"45.8.2","events":10000}
+{"version":"v0.4","elapsed":2443,"cancelMs":104,"commits":204,"longs":6,"peakMB":55,"inputSamples":20,"inputP95":77,"nodes":10000}
+{"version":"v0.5","elapsed":2479,"cancelMs":44,"commits":73,"longs":0,"peakMB":5,"inputSamples":20,"inputP95":4,"nodes":40}
+{"version":"v0.4","elapsed":2572,"cancelMs":105,"commits":197,"longs":7,"peakMB":52,"inputSamples":20,"inputP95":80,"nodes":10000}
+{"version":"v0.5","elapsed":2319,"cancelMs":47,"commits":70,"longs":0,"peakMB":4,"inputSamples":20,"inputP95":4,"nodes":40}
+{"version":"v0.4","elapsed":2749,"cancelMs":69,"commits":191,"longs":6,"peakMB":58,"inputSamples":20,"inputP95":155,"nodes":10000}
+{"version":"v0.5","elapsed":2418,"cancelMs":48,"commits":71,"longs":0,"peakMB":5,"inputSamples":20,"inputP95":3,"nodes":40}

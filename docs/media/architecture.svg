@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="580" viewBox="0 0 1080 580" role="img" aria-labelledby="t">
+<title id="t">声迹的两个窗口通过独立 IPC 桥与主进程交换信息，后台负责模型、工具和 SQLite</title>
+<style>text{font-family:'Segoe UI','Microsoft YaHei',sans-serif;text-anchor:middle;font-size:18px;fill:#375365}.h{font-weight:700;font-size:23px;fill:#123344}.w{fill:white;font-weight:600;font-size:23px}.l{font-size:16px;fill:#077067;font-weight:600}.f{fill:#fff;stroke:#cadbdb;stroke-width:1.6}</style>
+<rect width="1080" height="580" rx="17" fill="#f2f7f7"/>
+<g fill="none" stroke="#589993" stroke-width="2.5"><path d="M272 118 V177 M808 118 V177 M540 256 V320 M540 408 V450 H191 V488 M540 450V488 M540 450 H889 V488"/></g>
+<rect class="f" x="36" y="24" width="472" height="94" rx="12"/><rect class="f" x="572" y="24" width="472" height="94" rx="12"/>
+<text class="h" x="272" y="62">主窗口</text><text x="272" y="94">React 时间线、Agent 问答、报告预览</text>
+<text class="h" x="808" y="62">独立证据窗口</text><text x="808" y="94">只读快照、原文检索、行号定位</text>
+<text class="l" x="180" y="153">具名 IPC</text><text class="l" x="912" y="153">受限 IPC</text>
+<rect x="123" y="176" width="834" height="80" rx="12" fill="#15333e"/>
+<text class="w" x="540" y="209">Electron 主进程</text><text x="540" y="238" style="fill:#c5e6e2">窗口管理　·　文件授权　·　事件转发　·　运行诊断</text>
+<text class="l" x="687" y="294">本机回环 HTTP / REST / SSE</text>
+<rect x="123" y="320" width="834" height="88" rx="12" fill="#006e64"/>
+<text class="w" x="540" y="356">Node.js utilityProcess</text><text x="540" y="387" style="fill:#d8fff5">分析任务　·　模型编排　·　上下文管理　·　取消与恢复</text>
+<circle cx="540" cy="450" r="5" fill="#077067"/>
+<rect class="f" x="36" y="485" width="310" height="77" rx="12"/><text class="h" x="191" y="517">SQLite / WAL</text><text x="191" y="546">资料快照、事件与问答</text><rect class="f" x="385" y="485" width="310" height="77" rx="12"/><text class="h" x="540" y="517">只读工具</text><text x="540" y="546">日志计算、转写与手册检索</text><rect class="f" x="734" y="485" width="310" height="77" rx="12"/><text class="h" x="889" y="517">本机 Ollama</text><text x="889" y="546">可选 · qwen3.5:4b</text>
+</svg>

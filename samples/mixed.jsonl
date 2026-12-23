@@ -1,0 +1,7 @@
+{"ts":"2026-05-18T10:03:24+08:00","device":"ROOM-07","event":"caption.up"}
+{"ts":"2026-05-18T10:03:12+08:00","device":"ROOM-07","event":"caption.down"}
+{"ts":"2026-05-18T10:03:12+08:00","device":"ROOM-07","event":"caption.down"}
+{"ts":"2026-05-18T10:03:17+08:00","device":"ROOM-07","event":"recording.write"}
+{invalid sample}
+{"ts":"2026-05-18T10:03:24+08:00","device":"ROOM-08","event":"caption.up"}
+{"ts":"2026-05-18T10:03:12+08:00","device":"ROOM-09","event":"caption.down"}
