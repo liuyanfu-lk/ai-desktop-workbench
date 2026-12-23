@@ -1,4 +1,6 @@
 import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 export type AgentEvent =
@@ -11,6 +13,8 @@ export type AgentEvent =
   | { type: 'cancelled' }
   | { type: 'error'; message: string }
 
+export type TaskStatus = 'running' | 'done' | 'cancelled' | 'error'
+
 interface Listener {
   (evt: AgentEvent): void
 }
@@ -18,12 +22,24 @@ interface Listener {
 interface TaskState {
   id: string
   prompt: string
+  createdAt: number
+  status: TaskStatus
   events: AgentEvent[]
+  error?: string
   listeners: Set<Listener>
   finished: boolean
   cancelled: boolean
-  timers: Set<NodeJS.Timeout>
-  startedAt: number
+}
+
+export interface AgentSettings {
+  mode: 'mock' | 'real'
+  baseUrl: string
+  model: string
+  apiKey: string
+}
+
+export interface MockAgentServerOptions {
+  dataDir?: string
 }
 
 export interface MockAgentServer {
@@ -35,7 +51,16 @@ export interface MockAgentServer {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
+}
+
+function defaultSettings(): AgentSettings {
+  return {
+    mode: 'mock',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    apiKey: '',
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -67,20 +92,118 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.end(body)
 }
 
+function publicSettings(s: AgentSettings) {
+  return { mode: s.mode, baseUrl: s.baseUrl, model: s.model, hasApiKey: Boolean(s.apiKey) }
+}
+
 /**
- * 本地 Mock Agent：把一条 prompt 模拟成「阶段 / 工具调用 / 流式文本」的 SSE 事件流。
- * 真实接入时，只需把前端 AGENT_BASE_URL 指到真实后端（保持同样的接口）。
+ * 本地 Agent 服务：
+ * - Mock 模式：模拟「阶段 / 工具调用 / 流式文本」事件流
+ * - 真实模式：代理调用 OpenAI 兼容的 /chat/completions（SSE）并转成统一事件
+ * - 可选 dataDir：持久化设置（agent-settings.json）与会话历史（sessions.json）
  */
-export function startMockAgentServer(): Promise<MockAgentServer> {
+export function startMockAgentServer(options: MockAgentServerOptions = {}): Promise<MockAgentServer> {
+  const dataDir = options.dataDir
+  const settingsFile = dataDir ? path.join(dataDir, 'agent-settings.json') : null
+  const sessionsFile = dataDir ? path.join(dataDir, 'sessions.json') : null
+
+  let settings: AgentSettings = defaultSettings()
+  if (settingsFile && fs.existsSync(settingsFile)) {
+    try {
+      const loaded = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as Partial<AgentSettings>
+      settings = { ...settings, ...loaded }
+    } catch {
+      /* ignore corrupt settings */
+    }
+  }
+
   const tasks = new Map<string, TaskState>()
+
+  // 载入历史会话（上次关闭时还 running 的，视为被中断）
+  if (sessionsFile && fs.existsSync(sessionsFile)) {
+    try {
+      const arr = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')) as Partial<TaskState>[]
+      if (Array.isArray(arr)) {
+        for (const it of arr) {
+          if (!it || typeof it.id !== 'string') continue
+          const events = Array.isArray(it.events) ? it.events : []
+          let status: TaskStatus = it.status === 'done' || it.status === 'cancelled' || it.status === 'error' ? it.status : 'running'
+          if (status === 'running') {
+            status = 'cancelled'
+            events.push({ type: 'cancelled' })
+          }
+          tasks.set(it.id, {
+            id: it.id,
+            prompt: String(it.prompt ?? ''),
+            createdAt: Number(it.createdAt ?? Date.now()),
+            status,
+            events,
+            error: typeof it.error === 'string' ? it.error : undefined,
+            listeners: new Set(),
+            finished: true,
+            cancelled: false,
+          })
+        }
+      }
+    } catch {
+      /* ignore corrupt sessions */
+    }
+  }
+
+  let persistTimer: NodeJS.Timeout | null = null
+  const persistNow = () => {
+    if (!sessionsFile) return
+    try {
+      fs.mkdirSync(dataDir as string, { recursive: true })
+      const list = [...tasks.values()]
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((t) => ({
+          id: t.id,
+          prompt: t.prompt,
+          createdAt: t.createdAt,
+          status: t.status,
+          events: t.events,
+          error: t.error,
+        }))
+      fs.writeFileSync(sessionsFile, JSON.stringify(list))
+    } catch {
+      /* ignore persistence errors */
+    }
+  }
+  const schedulePersist = () => {
+    if (!sessionsFile) return
+    if (persistTimer) return
+    persistTimer = setTimeout(() => {
+      persistTimer = null
+      persistNow()
+    }, 200)
+  }
+  const saveSettings = () => {
+    if (!settingsFile) return
+    try {
+      fs.mkdirSync(dataDir as string, { recursive: true })
+      fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2))
+    } catch {
+      /* ignore */
+    }
+  }
 
   function emit(task: TaskState, evt: AgentEvent): void {
     if (task.finished) return
     task.events.push(evt)
     for (const l of [...task.listeners]) l(evt)
-    if (evt.type === 'done' || evt.type === 'cancelled' || evt.type === 'error') {
+    if (evt.type === 'done') {
+      task.status = 'done'
+      task.finished = true
+    } else if (evt.type === 'cancelled') {
+      task.status = 'cancelled'
+      task.finished = true
+    } else if (evt.type === 'error') {
+      task.status = 'error'
+      task.error = evt.message
       task.finished = true
     }
+    schedulePersist()
   }
 
   async function runTool(
@@ -100,7 +223,16 @@ export function startMockAgentServer(): Promise<MockAgentServer> {
     await sleep(120)
   }
 
-  async function runFlow(task: TaskState, prompt: string): Promise<void> {
+  async function streamText(task: TaskState, text: string): Promise<void> {
+    const step = 4
+    for (let i = 0; i < text.length; i += step) {
+      if (task.cancelled) return
+      emit(task, { type: 'text_delta', delta: text.slice(i, i + step) })
+      await sleep(16)
+    }
+  }
+
+  async function runMockFlow(task: TaskState, prompt: string): Promise<void> {
     const started = Date.now()
     const isVisit = /拜访|销售|客户|商机|记录/.test(prompt)
 
@@ -165,18 +297,74 @@ export function startMockAgentServer(): Promise<MockAgentServer> {
     emit(task, { type: 'done', elapsedMs: Date.now() - started })
   }
 
-  async function streamText(task: TaskState, text: string): Promise<void> {
-    const step = 4
-    for (let i = 0; i < text.length; i += step) {
+  async function runRealFlow(task: TaskState, prompt: string): Promise<void> {
+    const started = Date.now()
+    emit(task, { type: 'stage', label: '调用真实模型 · ' + settings.model })
+    const base = settings.baseUrl.replace(/\/+$/, '')
+    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions'
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${settings.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: settings.model,
+          stream: true,
+          messages: [
+            { role: 'system', content: '你是 AI 桌面工作台里的助手。用中文回答，简洁、分点。' },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      })
+      if (!res.ok || !res.body) {
+        const detail = await res.text().catch(() => '')
+        throw new Error(`HTTP ${res.status} ${detail.slice(0, 200)}`)
+      }
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (task.cancelled) {
+          await reader.cancel().catch(() => undefined)
+          break
+        }
+        buf += decoder.decode(value, { stream: true })
+        let idx: number
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim()
+          buf = buf.slice(idx + 1)
+          if (!line.startsWith('data:')) continue
+          const payload = line.slice(5).trim()
+          if (!payload || payload === '[DONE]') continue
+          try {
+            const json = JSON.parse(payload) as {
+              choices?: Array<{ delta?: { content?: string } }>
+            }
+            const delta = json.choices?.[0]?.delta?.content
+            if (typeof delta === 'string' && delta) emit(task, { type: 'text_delta', delta })
+          } catch {
+            /* ignore malformed chunk */
+          }
+        }
+      }
       if (task.cancelled) return
-      emit(task, { type: 'text_delta', delta: text.slice(i, i + step) })
-      await sleep(16)
+      emit(task, { type: 'done', elapsedMs: Date.now() - started })
+    } catch (err) {
+      if (task.cancelled) return
+      emit(task, {
+        type: 'error',
+        message: '真实模型调用失败：' + (err instanceof Error ? err.message : String(err)),
+      })
     }
   }
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const path = url.pathname
+    const pathname = url.pathname
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, CORS)
@@ -185,12 +373,51 @@ export function startMockAgentServer(): Promise<MockAgentServer> {
     }
 
     try {
-      if (req.method === 'GET' && path === '/api/health') {
-        sendJson(res, 200, { ok: true, service: 'mock-agent', time: new Date().toISOString() })
+      if (req.method === 'GET' && pathname === '/api/health') {
+        sendJson(res, 200, { ok: true, service: 'local-agent', time: new Date().toISOString() })
         return
       }
 
-      if (req.method === 'POST' && path === '/api/tasks') {
+      if (req.method === 'GET' && pathname === '/api/settings') {
+        sendJson(res, 200, publicSettings(settings))
+        return
+      }
+
+      if (req.method === 'PUT' && pathname === '/api/settings') {
+        const raw = await readBody(req)
+        let patch: Partial<AgentSettings> & { clearApiKey?: boolean } = {}
+        try {
+          patch = (JSON.parse(raw || '{}') as typeof patch) ?? {}
+        } catch {
+          sendJson(res, 400, { error: 'invalid json' })
+          return
+        }
+        if (patch.mode === 'mock' || patch.mode === 'real') settings.mode = patch.mode
+        if (typeof patch.baseUrl === 'string' && patch.baseUrl.trim()) settings.baseUrl = patch.baseUrl.trim()
+        if (typeof patch.model === 'string' && patch.model.trim()) settings.model = patch.model.trim()
+        if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) settings.apiKey = patch.apiKey.trim()
+        if (patch.clearApiKey === true) settings.apiKey = ''
+        saveSettings()
+        sendJson(res, 200, publicSettings(settings))
+        return
+      }
+
+      if (req.method === 'GET' && pathname === '/api/sessions') {
+        const list = [...tasks.values()]
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .map((t) => ({
+            id: t.id,
+            prompt: t.prompt,
+            createdAt: t.createdAt,
+            status: t.status,
+            events: t.events,
+            error: t.error,
+          }))
+        sendJson(res, 200, { sessions: list })
+        return
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tasks') {
         const raw = await readBody(req)
         let prompt = ''
         try {
@@ -206,21 +433,29 @@ export function startMockAgentServer(): Promise<MockAgentServer> {
         const task: TaskState = {
           id,
           prompt,
+          createdAt: Date.now(),
+          status: 'running',
           events: [],
           listeners: new Set(),
           finished: false,
           cancelled: false,
-          timers: new Set(),
-          startedAt: Date.now(),
         }
         tasks.set(id, task)
         emit(task, { type: 'task_started', taskId: id, prompt })
-        void runFlow(task, prompt)
+        if (settings.mode === 'real') {
+          if (!settings.apiKey) {
+            emit(task, { type: 'error', message: '未配置真实模型 API Key，请在「设置」里填写或切回 Mock 模式' })
+          } else {
+            void runRealFlow(task, prompt)
+          }
+        } else {
+          void runMockFlow(task, prompt)
+        }
         sendJson(res, 201, { taskId: id })
         return
       }
 
-      const eventsMatch = /^\/api\/tasks\/([^/]+)\/events$/.exec(path)
+      const eventsMatch = /^\/api\/tasks\/([^/]+)\/events$/.exec(pathname)
       if (req.method === 'GET' && eventsMatch) {
         const task = tasks.get(decodeURIComponent(eventsMatch[1]))
         if (!task) {
@@ -261,7 +496,7 @@ export function startMockAgentServer(): Promise<MockAgentServer> {
         return
       }
 
-      const cancelMatch = /^\/api\/tasks\/([^/]+)\/cancel$/.exec(path)
+      const cancelMatch = /^\/api\/tasks\/([^/]+)\/cancel$/.exec(pathname)
       if (req.method === 'POST' && cancelMatch) {
         const task = tasks.get(decodeURIComponent(cancelMatch[1]))
         if (!task) {
@@ -292,10 +527,10 @@ export function startMockAgentServer(): Promise<MockAgentServer> {
         port,
         close: () =>
           new Promise<void>((res) => {
-            for (const t of tasks.values()) {
-              for (const timer of t.timers) clearTimeout(timer)
-            }
+            if (persistTimer) clearTimeout(persistTimer)
+            persistNow()
             server.close(() => res())
+            server.closeAllConnections?.()
           }),
       })
     })

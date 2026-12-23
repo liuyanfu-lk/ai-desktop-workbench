@@ -3,5 +3,6 @@ dist/
 dist-electron/
 release/
 .electron-tmp/
+.capture-data/
 *.log
 .DS_Store

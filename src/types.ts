@@ -29,3 +29,10 @@ export interface AppInfo {
     chrome: string
   }
 }
+
+export interface AgentSettingsPublic {
+  mode: 'mock' | 'real'
+  baseUrl: string
+  model: string
+  hasApiKey: boolean
+}

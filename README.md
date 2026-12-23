@@ -3,7 +3,8 @@
 > 仓库：https://github.com/liuyanfu-lk/ai-desktop-workbench ｜ MIT
 > Windows 免安装版：https://github.com/liuyanfu-lk/ai-desktop-workbench/releases/latest
 > 个人项目 / demo：一个 AI Agent 桌面客户端。
-> 用 **Electron + React + TypeScript + Node.js** 搭壳，通过 **SSE** 订阅任务、阶段、工具调用与流式结果。
+> 用 **Electron + React + TypeScript + Node.js** 搭壳，通过 **SSE** 订阅任务、阶段、工具调用与流式结果；
+> 支持 **Mock / 真实模型（OpenAI 兼容）** 两种模式、**多会话持久化**、单元测试与 GitHub Actions CI。
 
 ---
 
@@ -32,19 +33,23 @@
 |---|---|
 | ![已完成](screenshots/05-done-top.png) | ![结果区](screenshots/04-done-bottom.png) |
 
-> 由 `pnpm capture` 在隐藏 Electron 窗口里自动点击第一条建议生成。
+![模型设置](screenshots/01b-settings.png)
+
+> 由 `pnpm capture` 在隐藏 Electron 窗口里自动生成（含模型设置弹窗）。
 
 ---
 
 ## 二、功能
 
-- 侧边栏：任务列表、状态（运行中 / 已完成 / 已停止 / 失败）
+- 侧边栏：任务列表、状态（运行中 / 已完成 / 已停止 / 失败）、**历史会话恢复**
 - 主区域：用户消息 → Agent 流式响应
 - **阶段**（理解任务 / 分析意向 / 生成结果）
 - **工具调用卡片**：工具名、参数 JSON、执行中动画、耗时、结果
 - **流式文本**：逐字/逐词渲染
 - 停止任务（调用后端 cancel）
-- 本地 Mock Agent：Electron 主进程内启动，零外部依赖
+- **模型设置**：Mock（本地演示）/ 真实模型（OpenAI 兼容 `/chat/completions` 流式）
+- **多会话持久化**：任务与会话落盘到 Electron `userData`，重启后恢复
+- **自动化**：Vitest 单元测试 + 冒烟测试 + GitHub Actions CI
 - 安全基线：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；
   只通过 `preload` 暴露最小 `getInfo()` 接口
 
@@ -90,6 +95,9 @@ pnpm dist       # 打 Windows 安装包（release/）
 | POST | `/api/tasks` | body `{ prompt }` → 返回 `{ taskId }` |
 | GET | `/api/tasks/:id/events` | SSE 事件流 |
 | POST | `/api/tasks/:id/cancel` | 停止任务 |
+| GET | `/api/settings` | 读取模型设置（不返回 apiKey） |
+| PUT | `/api/settings` | 保存 `{ mode, baseUrl, model, apiKey }` |
+| GET | `/api/sessions` | 历史会话（多会话持久化） |
 
 SSE 事件（JSON）：
 
@@ -115,6 +123,17 @@ SSE 事件（JSON）：
 - 生产环境建议主进程做 HTTP 代理（避免渲染进程直接跨域），并加认证 token。
 - 按 `tool_call` / `tool_result` 结构返回即可复用整个 UI。
 
+### 真实模型（内置）
+
+模型设置弹窗里选择「真实模型」，填：
+
+- Base URL（默认 `https://api.deepseek.com/v1`，任意 OpenAI 兼容服务）
+- 模型（默认 `deepseek-chat`）
+- API Key（仅保存在本机 `userData/agent-settings.json`，`GET /api/settings` 不返回）
+
+主进程代理请求 `/chat/completions`（`stream: true`），把上游 SSE 的
+`choices[0].delta.content` 转成统一的 `text_delta` 事件；无 Key 时给出错误提示。
+
 ---
 
 ## 六、项目结构
@@ -133,14 +152,17 @@ ai-desktop-workbench/
 │  ├─ global.d.ts        # window.workbench 类型
 │  ├─ vite-env.d.ts
 │  ├─ lib/
-│  │  ├─ useAgent.ts     # 任务状态 + EventSource 订阅
-│  │  └─ blocks.ts       # 事件 → 渲染块（tool_call + tool_result 合并）
+│  │  ├─ useAgent.ts     # 任务状态 + EventSource 订阅 + 历史载入
+│  │  ├─ blocks.ts       # 事件 → 渲染块（tool_call + tool_result 合并）
+│  │  └─ blocks.test.ts  # Vitest 单元测试
 │  └─ components/
 │     ├─ Sidebar.tsx
 │     ├─ TaskView.tsx
-│     └─ Composer.tsx
+│     ├─ Composer.tsx
+│     └─ SettingsModal.tsx  # Mock / 真实模型设置
 ├─ scripts/
-│  └─ smoke-test.mjs     # Mock server 冒烟测试（node）
+│  └─ smoke-test.mjs     # 冒烟测试（Mock / 真实代理 / 取消 / 持久化）
+├─ .github/workflows/ci.yml  # GitHub Actions CI
 ├─ index.html
 ├─ vite.config.ts
 ├─ tsconfig.json
@@ -161,16 +183,23 @@ ai-desktop-workbench/
 4. **可取消**：`POST /api/tasks/:id/cancel`；前端同步 `close()` + 状态置为 cancelled。
 5. **错误兜底**：`fetch` 失败时生成一条本地 error 任务，不影响其它任务。
 6. **打包**：Vite 输出 `dist/`，tsc 输出 `dist-electron/`，electron-builder 打 NSIS。
+7. **真实模型接入**：设置保存在 `userData`；主进程用 `fetch` 代理 OpenAI 兼容
+   `/chat/completions`（`stream: true`），解析上游 SSE 的 `delta.content` → 统一 `text_delta`；
+   `GET /api/settings` 不返回 apiKey。
+8. **持久化**：任务事件变更后 debounce 写入 `userData/sessions.json`；启动时载入，上次未完成的
+   running 任务标记为 cancelled；`GET /api/sessions` 供前端恢复侧边栏。
+9. **测试**：Vitest 单测（`buildBlocks` 合并 / 关联 / 打断）+ 冒烟测试（Mock / 真实模型代理 /
+   取消 / 重启持久化）+ GitHub Actions。
 
 ---
 
 ## 八、后续可加（面试加分）
 
-- 多会话持久化（localStorage / SQLite）
 - WebSocket 双向流（替换 SSE）
 - 代码签名 / 自动更新（electron-updater）
 - 系统托盘、快捷键
-- 真实 Agent 接入（FastAPI / Node 后端）
+- 真实模型的 Function Calling 工具调用
+- 远程后端 / 多人协作
 
 ---
 
@@ -178,11 +207,13 @@ ai-desktop-workbench/
 
 | 检查 | 结果 |
 |---|---|
+| `pnpm test`（Vitest） | ✅ 4 passed |
+| `node scripts/smoke-test.mjs` | ✅ 通过（Mock SSE / 真实模型代理 / 取消 / 持久化重启） |
 | `pnpm build`（Vite + tsc） | ✅ 通过 |
-| `node scripts/smoke-test.mjs` | ✅ 通过（事件序列、tool_call/result 对齐、流式文本、取消） |
-| `pnpm capture`（Electron 隐藏窗口） | ✅ 通过，完整流程约 6 秒 |
+| `pnpm capture`（Electron 隐藏窗口） | ✅ 通过，含设置弹窗，完整流程约 6 秒 |
+| GitHub Actions CI | 见仓库 Actions 页 |
 | electron-builder `win-unpacked` | ✅ 已产出 `release/win-unpacked` |
-| NSIS 安装包 | ⚠️ 本机环境运行安装器步骤失败；已打包 `release/AI桌面工作台-0.1.0-win64.zip` |
+| NSIS 安装包 | ⚠️ 本机环境运行安装器步骤失败；使用免安装 zip |
 
 > 启动时如遇到 `ELECTRON_RUN_AS_NODE=1`，请先清除该环境变量再运行 `pnpm start`。
 

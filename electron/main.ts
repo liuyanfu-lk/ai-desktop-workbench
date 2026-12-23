@@ -50,7 +50,7 @@ if (!gotLock) {
   })
 
   void app.whenReady().then(async () => {
-    agentServer = await startMockAgentServer()
+    agentServer = await startMockAgentServer({ dataDir: app.getPath('userData') })
 
     ipcMain.handle('app:info', () => ({
       agentBaseUrl: agentServer?.url ?? '',

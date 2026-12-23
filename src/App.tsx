@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Composer } from './components/Composer'
+import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
 import { TaskView } from './components/TaskView'
 import { useAgent } from './lib/useAgent'
-import type { AppInfo } from './types'
+import type { AgentSettingsPublic, AppInfo } from './types'
 
 const SUGGESTIONS = [
   {
@@ -48,6 +49,8 @@ function Welcome({ onPick }: { onPick: (text: string) => void }) {
 export default function App() {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [bootError, setBootError] = useState<string | null>(null)
+  const [settings, setSettings] = useState<AgentSettingsPublic | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   useEffect(() => {
     const wb = window.workbench
@@ -70,6 +73,44 @@ export default function App() {
   const agent = useAgent(info?.agentBaseUrl ?? null)
   const active = agent.activeTask
 
+  const loadSettings = useCallback(async () => {
+    const base = info?.agentBaseUrl
+    if (!base) return
+    try {
+      const res = await fetch(`${base}/api/settings`)
+      if (!res.ok) return
+      setSettings((await res.json()) as AgentSettingsPublic)
+    } catch {
+      /* ignore */
+    }
+  }, [info?.agentBaseUrl])
+
+  useEffect(() => {
+    void loadSettings()
+  }, [loadSettings])
+
+  const saveSettings = useCallback(
+    async (patch: {
+      mode: 'mock' | 'real'
+      baseUrl: string
+      model: string
+      apiKey?: string
+      clearApiKey?: boolean
+    }) => {
+      const base = info?.agentBaseUrl
+      if (!base) throw new Error('本地 Agent 未连接')
+      const res = await fetch(`${base}/api/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      if (!res.ok) throw new Error(`保存失败（HTTP ${res.status}）`)
+      setSettings((await res.json()) as AgentSettingsPublic)
+      setSettingsOpen(false)
+    },
+    [info?.agentBaseUrl],
+  )
+
   return (
     <div className="app">
       <header className="topbar">
@@ -78,6 +119,11 @@ export default function App() {
           <div className="topbar-sub">Electron · React · TypeScript · SSE</div>
         </div>
         <div className="topbar-meta">
+          {settings && (
+            <span className={`mode-chip ${settings.mode}`}>
+              {settings.mode === 'real' ? `真实模型 · ${settings.model}` : 'Mock 模式'}
+            </span>
+          )}
           <span className={`conn-dot${info ? ' on' : ''}`} />
           {info ? (
             <span>
@@ -96,6 +142,7 @@ export default function App() {
           info={info}
           onSelect={agent.select}
           onNew={agent.newTask}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
 
         <main className="main">
@@ -118,6 +165,13 @@ export default function App() {
           />
         </main>
       </div>
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        onClose={() => setSettingsOpen(false)}
+        onSave={saveSettings}
+      />
     </div>
   )
 }

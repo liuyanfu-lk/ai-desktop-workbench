@@ -11,6 +11,7 @@ type Action =
   | { type: 'event'; id: string; event: AgentEvent }
   | { type: 'status'; id: string; status: TaskStatus; error?: string }
   | { type: 'select'; id: string | null }
+  | { type: 'load'; tasks: TaskState[] }
 
 function statusForEvent(evt: AgentEvent): TaskStatus | null {
   if (evt.type === 'done') return 'done'
@@ -47,6 +48,15 @@ function reducer(state: State, action: Action): State {
       }
     case 'select':
       return { ...state, activeId: action.id }
+    case 'load': {
+      // 与当前内存任务合并：同一 id 以内存中的为准，避免覆盖刚发出的新任务
+      const merged = new Map(state.tasks.map((t) => [t.id, t]))
+      for (const t of action.tasks) {
+        if (!merged.has(t.id)) merged.set(t.id, t)
+      }
+      const tasks = [...merged.values()].sort((a, b) => b.createdAt - a.createdAt)
+      return { ...state, tasks }
+    }
     default:
       return state
   }
@@ -65,6 +75,24 @@ export function useAgent(baseUrl: string | null) {
       map.clear()
     }
   }, [])
+
+  // 启动时从本地 Agent 载入历史会话（多会话持久化）
+  useEffect(() => {
+    if (!baseUrl) return
+    let cancelled = false
+    fetch(`${baseUrl}/api/sessions`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { sessions?: TaskState[] } | null) => {
+        if (cancelled || !data || !Array.isArray(data.sessions)) return
+        dispatch({ type: 'load', tasks: data.sessions })
+      })
+      .catch(() => {
+        /* 忽略：历史加载失败不影响新任务 */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [baseUrl])
 
   const send = useCallback(async (raw: string) => {
     const prompt = raw.trim()

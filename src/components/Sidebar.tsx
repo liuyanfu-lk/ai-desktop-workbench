@@ -6,9 +6,10 @@ interface Props {
   info: AppInfo | null
   onSelect: (id: string) => void
   onNew: () => void
+  onOpenSettings: () => void
 }
 
-export function Sidebar({ tasks, activeId, info, onSelect, onNew }: Props) {
+export function Sidebar({ tasks, activeId, info, onSelect, onNew, onOpenSettings }: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -44,6 +45,9 @@ export function Sidebar({ tasks, activeId, info, onSelect, onNew }: Props) {
       </div>
 
       <div className="side-foot">
+        <button className="settings-btn" onClick={onOpenSettings}>
+          <span>⚙</span> 模型设置
+        </button>
         <div className="foot-row">
           <span className={`dot ${info ? 'on' : ''}`} />
           {info ? '本地 Agent 已连接' : '连接中…'}

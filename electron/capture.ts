@@ -13,7 +13,10 @@ async function sleep(ms: number): Promise<void> {
 
 async function run(): Promise<void> {
   await app.whenReady()
-  const server = await startMockAgentServer()
+  const dataDir = path.join(__dirname, '..', '.capture-data')
+  fs.rmSync(dataDir, { recursive: true, force: true })
+  fs.mkdirSync(dataDir, { recursive: true })
+  const server = await startMockAgentServer({ dataDir })
 
   ipcMain.handle('app:info', () => ({
     agentBaseUrl: server.url,
@@ -46,6 +49,13 @@ async function run(): Promise<void> {
   await win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
   await sleep(1200)
   fs.writeFileSync(path.join(outDir, '01-welcome.png'), (await win.webContents.capturePage()).toPNG())
+
+  // 模型设置弹窗
+  await win.webContents.executeJavaScript("document.querySelector('.settings-btn').click(); true")
+  await sleep(500)
+  fs.writeFileSync(path.join(outDir, '01b-settings.png'), (await win.webContents.capturePage()).toPNG())
+  await win.webContents.executeJavaScript("document.querySelector('.modal-close').click(); true")
+  await sleep(300)
 
   await win.webContents.executeJavaScript("document.querySelectorAll('.suggestion')[0].click(); true")
   await sleep(2600)
