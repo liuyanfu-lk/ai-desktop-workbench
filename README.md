@@ -211,7 +211,7 @@ ai-desktop-workbench/
 | `node scripts/smoke-test.mjs` | ✅ 通过（Mock SSE / 真实模型代理 / 取消 / 持久化重启） |
 | `pnpm build`（Vite + tsc） | ✅ 通过 |
 | `pnpm capture`（Electron 隐藏窗口） | ✅ 通过，含设置弹窗，完整流程约 6 秒 |
-| GitHub Actions CI | 见仓库 Actions 页 |
+| GitHub Actions CI | ✅ 通过（workflow: CI / test） |
 | electron-builder `win-unpacked` | ✅ 已产出 `release/win-unpacked` |
 | NSIS 安装包 | ⚠️ 本机环境运行安装器步骤失败；使用免安装 zip |
 
